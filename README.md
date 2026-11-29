@@ -1,4 +1,4 @@
-[README.md](https://github.com/user-attachments/files/35580017/README.md)
+[README_Uno.md](https://github.com/user-attachments/files/35580770/README_Uno.md)
 # Trabalho — Sistemas Embarcados para Veículos Aéreos
 
 ## Aprimoramento do controlador YMFC-AL
@@ -59,17 +59,6 @@ As rotinas originais foram mantidas no código. Os modos experimentais são habi
 | `tools/vibration_analysis.py` | Processa as amostras do acelerômetro registradas em CSV e gera a análise espectral por FFT. |
 | `README.md` | Documenta as melhorias, a organização dos arquivos, os procedimentos de bancada e as limitações da implementação. |
 
-## Procedimento de bancada
-
-**Não conectar ESCs nem motores, remover hélices e manter a alimentação de propulsão desconectada.** No controlador experimental D4–D7 são entradas; o código original ainda altera os registradores PORTD (pull-ups), portanto isso não substitui a desconexão física. A versão não é destinada a voo.
-
-1. Abra `YMFC-AL_setup/YMFC-AL_setup.ino`, selecione Arduino Uno e carregue. Abra o monitor serial a 57600 baud. Envie `B` para a leitura A0 ou `S` para continuar o procedimento original de configuração. Para calibração, registre dois valores médios ADC e respectivas tensões medidas com multímetro no circuito original. Execute `python tools/calibrate_battery.py ADC1 V1 ADC2 V2` e copie os coeficientes retornados para os três arquivos `.ino`.
-2. Carregue o sketch de vibração; ele não depende da calibração do receptor. Feche o monitor serial e execute `python tools/telemetry_reader.py COM3 --seconds 30 --out logs_vib` (substitua COM3 pela porta correta). O sensor precisa responder em 0x68 ou 0x69. Sem sensor detectado não há amostras.
-3. Execute `python tools/vibration_analysis.py logs_vib/type_2.csv` para gerar o espectro.
-4. Carregue o controlador experimental. Ele ainda exige configuração EEPROM válida e receptor ativo com throttle baixo, conforme a rotina original. Registre `python tools/telemetry_reader.py COM3 --seconds 60 --out logs_fc`. Os dados são gravados em `type_1.csv`.
-
-Dependências Python: `pip install pyserial numpy matplotlib`.
-
 ## Protocolo de comunicação
 
 Optamos por transmitir os dados em formato binário para reduzir o volume de informações enviadas pela porta serial. A leitura e a conversão para CSV ficam a cargo do programa `tools/telemetry_reader.py`, o que facilita a análise dos dados no computador.
@@ -90,24 +79,17 @@ Para interpretar os dados, é importante lembrar que os ângulos são expressos 
 
 ## Compilação e validação
 
-Para compilar o projeto, basta abrir cada sketch separadamente no Arduino IDE e selecionar a placa Arduino Uno. Também é possível utilizar o Arduino CLI, desde que o core AVR esteja instalado. Por exemplo, para o sketch de configuração:
+Compilamos os três sketches originais e modificados separadamente para o Arduino Uno (ATmega328P). Também verificamos a execução dos códigos. A tabela apresenta a comparação do consumo de memória reportado na compilação.
 
-```bash
-arduino-cli compile --fqbn arduino:avr:uno YMFC-AL_setup
-```
+| Arquivo | Flash antes → depois (bytes) | Variação | SRAM antes → depois (bytes) | Variação |
+|---|---:|---:|---:|---:|
+| ESC Calibrate | 13042 → 7648 | −41,36% | 1106 → 609 | −44,94% |
+| Flight Controller | 12374 → 14766 | +19,33% | 495 → 831 | +67,88% |
+| Setup | 19890 → 20308 | +2,10% | 515 → 515 | 0,00% |
 
-O mesmo procedimento deve ser repetido para as outras duas pastas.
+No `ESC Calibrate`, a redução de memória pode ser explicada pelo modo de diagnóstico, que permite ao compilador eliminar rotinas originais não utilizadas nesse modo. No `Flight Controller`, o aumento era esperado devido às novas variáveis de monitoramento e ao buffer de telemetria. Já no `Setup`, a rotina de calibração da bateria acrescentou pouco código, sem alterar a alocação estática de SRAM.
 
-Até o momento, a etapa de implementação do código foi realizada, mas a compilação para AVR ainda está pendente devido à indisponibilidade do Arduino CLI e do conjunto de ferramentas AVR no ambiente utilizado. Também ainda não foram realizados os ensaios com hardware, nem as medições de memória e jitter. Para avaliar as melhorias e verificar seu impacto em relação ao firmware original, propomos os seguintes testes:
-
-| Ensaio proposto | Métrica |
-|---|---|
-| Calibração com multímetro | Erro absoluto de tensão em V |
-| Variação de tensão em bancada | Tempo de resposta e transições de estado |
-| Execução do controlador | Tempo mínimo, médio, máximo e deadlines |
-| Vibração controlada | RMS, pico a pico e frequências dominantes |
-| Comunicação serial | Lacunas de sequência e descartes da fila |
-| Compilação AVR | Flash e SRAM utilizadas |
+Os três sketches ficaram dentro dos limites do Arduino Uno: 32256 bytes de Flash disponíveis para o programa e 2048 bytes de SRAM. O controlador modificado utiliza 14766 bytes de Flash e 831 bytes de SRAM estática, deixando 1217 bytes para as demais necessidades de memória durante a execução. A compilação não comprova, por si só, o cumprimento do período de controle de 4 ms nem a validação em voo.
 
 ## Considerações finais
 
@@ -115,4 +97,4 @@ Com essas quatro modificações, buscamos tornar o funcionamento do YMFC-AL mais
 
 Nesta etapa, optamos por manter a geração dos arquivos CSV no computador, utilizando apenas a comunicação binária no Arduino. O registro permanente de dados no microcontrolador e o escalonamento de tarefas em diferentes frequências ficaram fora do escopo da implementação. Também mantivemos os ganhos do PID e a sinalização original por LED, disponibilizando os novos estados da bateria pela telemetria.
 
-O próximo passo é compilar os três sketches e realizar os ensaios em bancada. A partir desses resultados, será possível verificar se as funcionalidades propostas atendem aos objetivos do trabalho e avaliar o custo computacional das modificações, respeitando as limitações do Arduino Uno.
+A comparação do consumo de memória nos permitiu avaliar o impacto das alterações sobre os recursos do microcontrolador. A avaliação dos tempos de execução e a validação para voo permanecem fora dos resultados apresentados.

@@ -15,6 +15,11 @@
 //are 100% certain of what you are doing.
 ///////////////////////////////////////////////////////////////////////////////////////
 
+#include "Diagnostics.h"
+#define BENCH_DIAGNOSTICS 1 // 1: diagnostico, sem ESC conectado
+#if BENCH_DIAGNOSTICS
+BatteryDiag bd; TimingDiag td; TelemetryDiag tx; uint8_t diag_div=0;
+#endif
 #include <Wire.h>                          //Include the Wire.h library so we can communicate with the gyro.
 #include <EEPROM.h>                        //Include the EEPROM.h library so we can store information onto the EEPROM
 
@@ -71,7 +76,9 @@ boolean gyro_angles_set;
 //Setup routine
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 void setup(){
-  //Serial.begin(57600);
+  #if BENCH_DIAGNOSTICS
+  Serial.begin(115200);
+  #endif
   //Copy the EEPROM data for fast access data.
   for(start = 0; start <= 35; start++)eeprom_data[start] = EEPROM.read(start);
   start = 0;                                                                //Set start back to zero.
@@ -82,7 +89,11 @@ void setup(){
   TWBR = 12;                                                                //Set the I2C clock speed to 400kHz.
 
   //Arduino (Atmega) pins default to inputs, so they don't need to be explicitly declared as inputs.
-  DDRD |= B11110000;                                                        //Configure digital poort 4, 5, 6 and 7 as output.
+  #if BENCH_DIAGNOSTICS
+  DDRD &= B00001111; // D4-D7 como entradas; desconectar fisicamente os ESCs.
+  #else
+  DDRD |= B11110000;
+  #endif //                                                        //Configure digital poort 4, 5, 6 and 7 as output.
   DDRB |= B00110000;                                                        //Configure digital poort 12 and 13 as output.
 
   //Use the led on the Arduino for startup indication.
@@ -260,7 +271,11 @@ void loop(){
   //The battery voltage is needed for compensation.
   //A complementary filter is used to reduce noise.
   //0.09853 = 0.08 * 1.2317.
-  battery_voltage = battery_voltage * 0.92 + (analogRead(0) + 65) * 0.09853;
+  uint16_t battery_adc = analogRead(0);
+  battery_voltage = battery_voltage * 0.92 + (battery_adc + 65) * 0.09853;
+  #if BENCH_DIAGNOSTICS
+  bd.sample(battery_adc); // Somente diagnostico; compensacao original intacta.
+  #endif
 
   //Turn on the led if battery voltage is to low.
   if(battery_voltage < 1000 && battery_voltage > 600)digitalWrite(12, HIGH);
@@ -312,11 +327,17 @@ void loop(){
   //the Q&A page: 
   //! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! ! !
     
+  #if BENCH_DIAGNOSTICS
+  uint32_t diag_work=micros()-loop_timer;
+  #endif
   if(micros() - loop_timer > 4050)digitalWrite(12, HIGH);                   //Turn on the LED if the loop time exceeds 4050us.
   
   //All the information for controlling the motor's is available.
   //The refresh rate is 250Hz. That means the esc's need there pulse every 4ms.
   while(micros() - loop_timer < 4000);                                      //We wait until 4000us are passed.
+  #if BENCH_DIAGNOSTICS
+  uint32_t diag_period=micros()-loop_timer;
+  #endif
   loop_timer = micros();                                                    //Set the timer for the next loop.
 
   PORTD |= B11110000;                                                       //Set digital outputs 4,5,6 and 7 high.
@@ -336,6 +357,19 @@ void loop(){
     if(timer_channel_3 <= esc_loop_timer)PORTD &= B10111111;                //Set digital output 6 to low if the time is expired.
     if(timer_channel_4 <= esc_loop_timer)PORTD &= B01111111;                //Set digital output 7 to low if the time is expired.
   }
+  #if BENCH_DIAGNOSTICS
+  td.sample(diag_work,diag_period);
+  if(++diag_div==25){ // 10 Hz nominal; nao imprimir dentro dos pulsos.
+    diag_div=0;
+    int16_t v[12]={(int16_t)bd.raw,(int16_t)bd.cv,(int16_t)bd.filtered,
+      (int16_t)(bd.state | (bd.sag? 16:0)),(int16_t)min(td.lo,32767UL),
+      (int16_t)min(td.hi,32767UL),(int16_t)min(td.sum/td.count,32767UL),
+      (int16_t)td.late,(int16_t)min(td.jitter,32767UL),
+      (int16_t)(angle_roll*10),(int16_t)(angle_pitch*10),(int16_t)tx.dropped};
+    tx.push(1,v);
+  }
+  tx.drain();
+  #endif
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

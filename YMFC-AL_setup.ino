@@ -15,6 +15,7 @@
 //are 100% certain of what you are doing.
 ///////////////////////////////////////////////////////////////////////////////////////
 
+#include "Diagnostics.h"
 #include <Wire.h>               //Include the Wire.h library so we can communicate with the gyro
 #include <EEPROM.h>             //Include the EEPROM.h library so we can store information onto the EEPROM
 
@@ -45,6 +46,19 @@ void setup(){
   PCMSK0 |= (1 << PCINT3);  // set PCINT3 (digital input 11)to trigger an interrupt on state change
   Wire.begin();             //Start the I2C as master
   Serial.begin(57600);      //Start the serial connetion @ 57600bps
+  Serial.println(F("B: diagnostico A0 antes do setup; S: setup original"));
+  while(true){
+    if(!Serial.available())continue;
+    char c=Serial.read(); if(c=='s'||c=='S')break;
+    if(c=='b'||c=='B'){
+      uint32_t sum=0; uint16_t lo=1023,hi=0;
+      for(uint8_t i=0;i<64;i++){uint16_t a=analogRead(A0);sum+=a;if(a<lo)lo=a;if(a>hi)hi=a;delay(5);}
+      float avg=sum/64.0f;
+      Serial.print(F("ADC medio="));Serial.print(avg,3);
+      Serial.print(F(", min="));Serial.print(lo);Serial.print(F(", max="));Serial.print(hi);
+      Serial.print(F(", estimativa cV="));Serial.println(avg*DIAG_GAIN+DIAG_OFFSET,2);
+    }
+  }
   delay(250);               //Give the gyro time to start 
 }
 //Main program

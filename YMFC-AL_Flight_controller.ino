@@ -15,7 +15,58 @@
 //are 100% certain of what you are doing.
 ///////////////////////////////////////////////////////////////////////////////////////
 
-#include "Diagnostics.h"
+// Rotinas de diagnóstico de bancada
+#include <Arduino.h>
+#include <math.h>
+// Coeficientes da bateria; ajustar após a calibração.
+const float DIAG_GAIN = 1.2317f, DIAG_OFFSET = 80.0605f;
+// Filtragem e estados da bateria.
+struct BatteryDiag {
+  uint16_t raw=0, cv=0, filtered=0; uint8_t state=0; bool sag=false, ready=false;
+  void sample(uint16_t adc) {
+    raw=adc; float estimate=adc*DIAG_GAIN+DIAG_OFFSET; cv=(uint16_t)constrain(estimate+0.5f,0.0f,65535.0f);
+    if(!ready){ filtered=cv; ready=true; }
+    sag=(uint32_t)cv+40 < filtered;
+    filtered=(7UL*filtered+cv+4)/8;
+    // Limites de referência para bateria 3S.
+    if(raw<=2 || raw>=1021 || filtered<600 || filtered>1400) state=3;
+    else if(state==2 && filtered<1030) state=2;
+    else if(filtered<=1000) state=2;
+    else if(filtered<=1080 || (state==1 && filtered<1110)) state=1;
+    else state=0;
+  }
+};
+// Estatísticas do tempo de execução.
+struct TimingDiag {
+  uint32_t sum=0, count=0, late=0, lo=0xffffffffUL, hi=0, jitter=0;
+  void sample(uint32_t work, uint32_t period) {
+    if(count==1000){sum=0;count=0;late=0;lo=0xffffffffUL;hi=0;jitter=0;}
+    sum+=work; ++count; if(work<lo)lo=work; if(work>hi)hi=work;
+    if(work>4000)++late;
+    uint32_t j=period>4000?period-4000:4000-period; if(j>jitter)jitter=j;
+  }
+};
+// Telemetria binária com fila de quatro pacotes.
+struct TelemetryDiag {
+  uint8_t q[4][30], head=0, tail=0, used=0; uint16_t seq=0, dropped=0;
+  void push(uint8_t type,const int16_t *v){
+    uint16_t s=seq++;
+    if(used==4){++dropped;return;}
+    uint8_t *p=q[head]; p[0]=0xA5;p[1]=0x5A;p[2]=type;p[3]=s;p[4]=s>>8;
+    for(uint8_t i=0;i<12;i++){uint16_t u=(uint16_t)v[i];p[5+2*i]=u;p[6+2*i]=u>>8;}
+    p[29]=0;for(uint8_t i=2;i<29;i++)p[29]^=p[i];
+    head=(head+1)&3;++used;
+  }
+  void drain(){if(used && Serial.availableForWrite()>=30){Serial.write(q[tail],30);tail=(tail+1)&3;--used;}}
+};
+// RMS e pico a pico das vibrações.
+struct AxisDiag {
+  float mean=0,m2=0; int16_t lo=32767,hi=-32768;
+  void add(int16_t x,uint16_t n){float d=x-mean;mean+=d/n;m2+=d*(x-mean);if(x<lo)lo=x;if(x>hi)hi=x;}
+  int16_t rms(uint16_t n){return (int16_t)min(32767.0f,sqrt(max(0.0f,m2/n)));}
+  uint16_t pp(){return (uint16_t)((int32_t)hi-lo);}
+};
+// Fim das rotinas de diagnóstico
 #define BENCH_DIAGNOSTICS 1 // 1: diagnostico, sem ESC conectado
 #if BENCH_DIAGNOSTICS
 BatteryDiag bd; TimingDiag td; TelemetryDiag tx; uint8_t diag_div=0;

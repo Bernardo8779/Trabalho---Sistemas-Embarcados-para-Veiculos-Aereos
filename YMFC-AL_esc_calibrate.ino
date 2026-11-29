@@ -31,6 +31,12 @@
 //5 = check vibrations for all motors together.
 
 
+#include "Diagnostics.h"
+#define BENCH_DIAGNOSTICS 1 // 1: somente sensor, sem acionamento
+#if BENCH_DIAGNOSTICS
+BatteryDiag bd; TelemetryDiag tx; AxisDiag axes[3];
+uint32_t sample_at; uint16_t n=0, missed=0; uint8_t imu=0;
+#endif
 #include <Wire.h>                                    //Include the Wire.h library so we can communicate with the gyro.
 #include <EEPROM.h>                                  //Include the EEPROM.h library so we can store information onto the EEPROM
 
@@ -56,6 +62,20 @@ double gyro_axis_cal[4];
 
 //Setup routine
 void setup(){
+  #if BENCH_DIAGNOSTICS
+  DDRD &= B00001111; PORTD &= B00001111;
+  Serial.begin(115200); Wire.begin();
+  #if defined(WIRE_HAS_TIMEOUT)
+  Wire.setWireTimeout(2500,true);
+  #endif
+  for(uint8_t a=0x68;a<=0x69;a++){
+    Wire.beginTransmission(a); Wire.write(0x75);
+    if(Wire.endTransmission(false)==0 && Wire.requestFrom(a,(uint8_t)1)==1 && Wire.read()==0x68){imu=a;break;}
+  }
+  if(imu){Wire.beginTransmission(imu);Wire.write(0x6B);Wire.write(0);if(Wire.endTransmission()!=0)imu=0;}
+  if(imu){Wire.beginTransmission(imu);Wire.write(0x1A);Wire.write(3);Wire.write(0);Wire.write(0);if(Wire.endTransmission()!=0)imu=0;}
+  sample_at=micros(); return;
+  #endif
   Serial.begin(57600);                                                                  //Start the serial port.
   Wire.begin();                                                                         //Start the wire library as master
   TWBR = 12;                                                                            //Set the I2C clock speed to 400kHz.
@@ -90,6 +110,27 @@ void setup(){
 
 //Main program loop
 void loop(){
+  #if BENCH_DIAGNOSTICS
+  tx.drain();
+  uint32_t now=micros(); if(now-sample_at<4000)return;
+  uint32_t dt=now-sample_at; sample_at=now;
+  if(dt>=8000)missed+=(dt/4000)-1;
+  if(!imu)return;
+  Wire.beginTransmission(imu);Wire.write(0x3B);
+  if(Wire.endTransmission(false)!=0 || Wire.requestFrom(imu,(uint8_t)6)!=6){++missed;return;}
+  int16_t v[3]; for(uint8_t i=0;i<3;i++){uint16_t h=Wire.read();v[i]=(int16_t)((h<<8)|Wire.read());}
+  ++n; for(uint8_t i=0;i<3;i++)axes[i].add(v[i],n);
+  int16_t raw[12]={v[0],v[1],v[2],(int16_t)(now&0xffff),(int16_t)(now>>16), (int16_t)missed,(int16_t)tx.dropped};
+  tx.push(2,raw);
+  if(n==125){
+    bd.sample(analogRead(A0));
+    int16_t stats[12]={axes[0].rms(n),axes[1].rms(n),axes[2].rms(n),
+      (int16_t)axes[0].pp(),(int16_t)axes[1].pp(),(int16_t)axes[2].pp(),
+      (int16_t)bd.raw,(int16_t)bd.cv,(int16_t)bd.filtered,(int16_t)bd.state,(int16_t)missed,(int16_t)tx.dropped};
+    tx.push(3,stats); for(uint8_t i=0;i<3;i++)axes[i]=AxisDiag(); n=0;
+  }
+  return;
+  #endif
   while(zero_timer + 4000 > micros());                                                  //Start the pulse after 4000 micro seconds.
   zero_timer = micros();                                                                //Reset the zero timer.
 
